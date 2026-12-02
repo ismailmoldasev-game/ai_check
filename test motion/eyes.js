@@ -33,7 +33,7 @@ async function prepareEyes() {
 
   try {
     const { FilesetResolver, FaceLandmarker } =
-      await import("./vendor/mediapipe/vision_bundle.mjs");
+      await import("../vendor/mediapipe/vision_bundle.mjs");
 
     const engine = await FilesetResolver.forVisionTasks(
       "./vendor/mediapipe/wasm"
