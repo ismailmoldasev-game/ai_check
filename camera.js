@@ -1,4 +1,4 @@
-import { createMotionDetector } from "./motion.js";
+import { createMotionDetector } from "./test motion/motion.js";
 
 const video = document.querySelector("#video");
 const overlay = document.querySelector("#overlay");
