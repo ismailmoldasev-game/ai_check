@@ -3,47 +3,223 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Проверка камеры</title>
+  <meta name="theme-color" content="#191c1b">
+  <title>Видеоконтроль</title>
+
   <style>
-    body {
-      max-width: 960px;
-      margin: 32px auto;
-      padding: 0 16px;
-      background: #151917;
-      color: #edf3ef;
-      font: 16px system-ui, sans-serif;
+    :root {
+      color-scheme: dark;
+      --page: #191c1b;
+      --panel: #252927;
+      --line: #404641;
+      --text: #edf0e9;
+      --muted: #abb2a8;
+      --amber: #e8b75d;
+      --mono: ui-monospace, "SF Mono", Menlo, monospace;
     }
-    h1 { font-size: 26px; }
-    .controls { display: flex; gap: 10px; flex-wrap: wrap; }
-    select, button { padding: 8px 12px; font: inherit; }
-    .preview { position: relative; background: #070908; }
-    video { display: block; width: 100%; height: auto; }
-    canvas {
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      background: var(--page);
+      color: var(--text);
+      font: 16px/1.45 -apple-system, BlinkMacSystemFont, sans-serif;
+    }
+
+    main {
+      width: min(1280px, 100%);
+      margin: 0 auto;
+      padding: clamp(16px, 3vw, 44px);
+    }
+
+    header {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      margin-bottom: 20px;
+    }
+
+    header::before {
+      content: "";
+      width: 6px;
+      height: 30px;
+      background: var(--amber);
+    }
+
+    h1 {
+      margin: 0;
+      font-size: clamp(24px, 3vw, 36px);
+      font-weight: 650;
+      letter-spacing: -0.04em;
+    }
+
+    .console {
+      overflow: hidden;
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      background: var(--panel);
+      box-shadow: 0 12px 32px #0003;
+    }
+
+    .controls {
+      display: flex;
+      align-items: end;
+      gap: 12px;
+      padding: 16px 20px;
+      border-bottom: 1px solid var(--line);
+    }
+
+    .source-field {
+      display: grid;
+      gap: 6px;
+      flex: 1;
+      min-width: 0;
+    }
+
+    label {
+      color: var(--muted);
+      font-size: 13px;
+      font-weight: 550;
+    }
+
+    select, button {
+      min-height: 44px;
+      border-radius: 5px;
+      font: inherit;
+    }
+
+    select {
+      width: 100%;
+      padding: 0 12px;
+      border: 1px solid #596159;
+      background: #191d1a;
+      color: var(--text);
+    }
+
+    button {
+      min-width: 182px;
+      padding: 0 20px;
+      border: 1px solid transparent;
+      background: var(--amber);
+      color: #201a10;
+      font-weight: 650;
+      cursor: pointer;
+      transition: background 150ms ease, transform 120ms ease;
+    }
+
+    button:hover:not(:disabled) { background: #f3c777; }
+    button:active:not(:disabled) { transform: translateY(1px); }
+    button:disabled { opacity: .6; cursor: wait; }
+    select:disabled { opacity: .75; }
+
+    :is(button, select):focus-visible {
+      outline: 2px solid var(--text);
+      outline-offset: 3px;
+    }
+
+    .preview {
+      position: relative;
+      isolation: isolate;
+      width: 100%;
+      aspect-ratio: 16 / 9;
+      max-height: 66vh;
+      overflow: hidden;
+      background: #0b0e0c;
+    }
+
+    /* Видео и рамки масштабируются одинаково, в том числе для вертикальной камеры. */
+    .preview video, .preview canvas {
       position: absolute;
       inset: 0;
+      display: block;
       width: 100%;
       height: 100%;
+      object-fit: contain;
+    }
+
+    .preview canvas { pointer-events: none; }
+
+    .standby {
+      position: absolute;
+      inset: 0;
+      display: grid;
+      place-content: center;
+      justify-items: center;
+      gap: 14px;
+      background: #0b0e0c;
+      color: var(--muted);
+      font: 14px var(--mono);
       pointer-events: none;
+      transition: opacity 160ms ease;
+    }
+
+    .standby::before {
+      content: "";
+      width: 52px;
+      height: 32px;
+      border: 1px solid #707970;
+      border-radius: 3px;
+      background: linear-gradient(var(--line), var(--line)) center / 18px 1px no-repeat;
+    }
+
+    .preview.has-video .standby { opacity: 0; }
+
+    #status {
+      margin: 0;
+      padding: 13px 20px;
+      border-top: 1px solid var(--line);
+      color: var(--text);
+      font: 13px/1.5 var(--mono);
+      font-variant-numeric: tabular-nums;
+    }
+
+    @media (max-width: 560px) {
+      .controls { flex-direction: column; align-items: stretch; padding: 14px; }
+      button { width: 100%; }
+      #status { padding: 12px 14px; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before { transition: none; }
     }
   </style>
 </head>
+
 <body>
-  <h1>Проверка камеры</h1>
+  <main>
+    <header>
+      <h1>Видеоконтроль</h1>
+    </header>
 
-  <div class="controls">
-    <select id="source" aria-label="Выбор камеры">
-      <option value="">Камера по умолчанию</option>
-    </select>
-    <button id="connect">Подключить камеру</button>
-  </div>
+    <section class="console" aria-label="Пульт камеры">
+      <div class="controls">
+        <div class="source-field">
+          <label for="source">Источник видео</label>
+          <select id="source">
+            <option value="">Камера по умолчанию</option>
+          </select>
+        </div>
+        <button id="connect" type="button">Подключить камеру</button>
+      </div>
 
-  <p id="status">Камера выключена</p>
+      <div class="preview" id="preview">
+        <video id="video" autoplay muted playsinline></video>
+        <canvas id="overlay" aria-hidden="true"></canvas>
+        <div class="standby" aria-hidden="true">Ожидание изображения</div>
+      </div>
 
-  <div class="preview">
-    <video id="video" autoplay muted playsinline></video>
-    <canvas id="overlay" aria-hidden="true"></canvas>
-  </div>
+      <p id="status">Камера выключена</p>
+    </section>
+  </main>
 
   <script type="module" src="./camera.js"></script>
+  <script>
+    const preview = document.querySelector("#preview");
+    const video = document.querySelector("#video");
+
+    video.addEventListener("playing", () => preview.classList.add("has-video"));
+    video.addEventListener("emptied", () => preview.classList.remove("has-video"));
+  </script>
 </body>
 </html>
