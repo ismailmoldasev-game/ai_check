@@ -108,5 +108,7 @@ if (navigator.mediaDevices && typeof video.requestVideoFrameCallback === "functi
   });
 } else {
   button.disabled = true;
-  status.textContent = "Открой страницу через localhost в актуальном Safari или Chrome.";
+  status.textContent = window.isSecureContext
+    ? "Этот браузер не поддерживает захват кадров."
+    : "Интерфейс открыт. Для включения камеры на этом устройстве нужен HTTPS.";
 }

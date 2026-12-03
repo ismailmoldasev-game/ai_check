@@ -54,6 +54,46 @@
       letter-spacing: -0.04em;
     }
 
+    #open-device {
+      margin-inline-start: auto;
+      min-width: 0;
+      padding-inline: 14px;
+      border-color: #626b60;
+      background: var(--panel);
+      color: var(--text);
+    }
+
+    #open-device:hover, .device-close:hover { background: #353b35; }
+
+    #device-dialog {
+      width: min(390px, calc(100% - 32px));
+      max-height: calc(100% - 32px);
+      padding: clamp(18px, 4vw, 26px);
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      background: var(--panel);
+      color: var(--text);
+      text-align: center;
+    }
+
+    #device-dialog::backdrop { background: rgb(0 0 0 / .72); }
+    .device-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .device-heading h2 { margin: 0; font-size: 20px; text-align: start; }
+    .device-close {
+      min-width: 44px; width: 44px; padding: 0; background: transparent;
+      color: var(--muted); font-size: 25px; line-height: 1;
+    }
+    #device-dialog p { margin: 12px 0 18px; }
+    #device-qr { display: block; width: min(232px, 100%); height: auto; margin: 0 auto 14px; }
+    #device-link { color: var(--amber); font: 14px/1.6 var(--mono); overflow-wrap: anywhere; }
+    #device-networks { margin-top: 18px; text-align: start; }
+    #device-networks select { margin-top: 4px; }
+    #device-message { color: var(--muted); }
+    @media (max-width: 560px) {
+      header { flex-wrap: wrap; }
+      #open-device { width: auto; }
+    }
+
     .console {
       overflow: hidden;
       border: 1px solid var(--line);
@@ -190,6 +230,7 @@
   <main>
     <header>
       <h1>Видеоконтроль</h1>
+      <button id="open-device" type="button" aria-haspopup="dialog" aria-controls="device-dialog">Подключить устройство</button>
     </header>
 
     <section class="console" aria-label="Пульт камеры">
@@ -213,6 +254,24 @@
     </section>
   </main>
 
+  <dialog id="device-dialog" aria-labelledby="device-title" aria-describedby="device-instructions">
+    <div class="device-heading">
+      <h2 id="device-title">Подключить устройство</h2>
+      <form method="dialog"><button class="device-close" aria-label="Закрыть" autofocus>×</button></form>
+    </div>
+    <p id="device-instructions">Отсканируйте QR или перейдите по ссылке</p>
+    <p id="device-message" role="status"></p>
+    <div id="device-result" hidden>
+      <img id="device-qr" alt="QR-код для открытия Видеоконтроля" width="232" height="232">
+      <a id="device-link"></a>
+      <div id="device-networks" hidden>
+        <label for="device-network">Сетевой адрес Mac</label>
+        <select id="device-network"></select>
+      </div>
+    </div>
+  </dialog>
+
+<script type="module" src="./device.js"></script>
 <script type="module" src="./camera.js"></script>
 <script type="module" src="./test motion/eyes.js"></script>
   <script>
