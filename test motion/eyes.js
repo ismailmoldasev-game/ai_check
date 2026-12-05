@@ -25,6 +25,7 @@ let previousFrame = -1;
 let lastFreshFrame = 0;
 
 async function prepareEyes() {
+  if (video.dataset.source !== "local") return;
   badge.hidden = false;
   if (model || loading) return;
 
@@ -34,10 +35,7 @@ async function prepareEyes() {
   try {
     const { FilesetResolver, FaceLandmarker } =
       await import("../vendor/mediapipe/vision_bundle.mjs");
-
-    const engine = await FilesetResolver.forVisionTasks(
-      "./vendor/mediapipe/wasm"
-    );
+    const engine = await FilesetResolver.forVisionTasks("./vendor/mediapipe/wasm");
 
     model = await FaceLandmarker.createFromOptions(engine, {
       baseOptions: { modelAssetPath: "./vendor/face_landmarker.task" },
@@ -58,20 +56,17 @@ async function prepareEyes() {
 function describeEyes(scores) {
   const leftClosed = scores.eyeBlinkLeft >= 0.55;
   const rightClosed = scores.eyeBlinkRight >= 0.55;
-
   if (leftClosed && rightClosed) return "Глаза закрыты";
   if (leftClosed) return "Левый глаз закрыт";
   if (rightClosed) return "Правый глаз закрыт";
 
-  // Положительный x — взгляд вправо, положительный y — вверх.
   const x = (
-    scores.eyeLookOutRight + scores.eyeLookInLeft
-    - scores.eyeLookOutLeft - scores.eyeLookInRight
+    scores.eyeLookOutRight + scores.eyeLookInLeft -
+    scores.eyeLookOutLeft - scores.eyeLookInRight
   ) / 2;
-
   const y = (
-    scores.eyeLookUpLeft + scores.eyeLookUpRight
-    - scores.eyeLookDownLeft - scores.eyeLookDownRight
+    scores.eyeLookUpLeft + scores.eyeLookUpRight -
+    scores.eyeLookDownLeft - scores.eyeLookDownRight
   ) / 2;
 
   let direction = "прямо";
@@ -82,19 +77,22 @@ function describeEyes(scores) {
       direction = y > 0 ? "вверх" : "вниз";
     }
   }
-
   return `Глаза открыты · ${direction}`;
 }
 
-video.addEventListener("playing", prepareEyes);
+video.addEventListener("playing", () => {
+  badge.hidden = video.dataset.source !== "local";
+  if (!badge.hidden) prepareEyes();
+});
+
 video.addEventListener("emptied", () => {
   badge.hidden = true;
   previousFrame = -1;
 });
 
-// Проверяем глаза до 10 раз в секунду, пропуская повторные кадры.
 setInterval(() => {
-  if (!model || !video.srcObject || video.paused || document.hidden) return;
+  if (video.dataset.source !== "local" || !model || !video.srcObject ||
+      video.paused || document.hidden) return;
 
   const now = performance.now();
   if (video.readyState < 2 || video.currentTime === previousFrame) {
@@ -114,9 +112,7 @@ setInterval(() => {
       return;
     }
 
-    const scores = Object.fromEntries(
-      categories.map(item => [item.categoryName, item.score])
-    );
+    const scores = Object.fromEntries(categories.map(item => [item.categoryName, item.score]));
     badge.textContent = describeEyes(scores);
   } catch (error) {
     model.close();
