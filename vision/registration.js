@@ -1,5 +1,5 @@
-// Преобразование переводит координаты нового кадра в координаты опорного.
-export const identity = Object.freeze({ a: 1, b: 0, tx: 0, ty: 0 });
+// Совмещение переводит координаты нового кадра в координаты опорного.
+export const identity = Object.freeze({});
 
 function halfImage(gray, width, height) {
   const halfWidth = width >> 1;
@@ -13,11 +13,9 @@ function halfImage(gray, width, height) {
         (gray[i] + gray[i + 1] + gray[i + width] + gray[i + width + 1] + 2) >> 2;
     }
   }
-
   return { data, width: halfWidth, height: halfHeight };
 }
 
-// Выбираем контрастные точки по всей сцене, максимум одну на ячейку.
 function corners({ data, width, height }) {
   const points = [];
   const step = Math.max(12, Math.round(Math.max(width, height) / 9));
@@ -32,7 +30,6 @@ function corners({ data, width, height }) {
           let xx = 0;
           let xy = 0;
           let yy = 0;
-
           for (let v = -2; v <= 2; v += 2) {
             for (let u = -2; u <= 2; u += 2) {
               const i = (y + v) * width + x + u;
@@ -43,7 +40,6 @@ function corners({ data, width, height }) {
               yy += gy * gy;
             }
           }
-
           const score = (xx * yy - xy * xy) / (xx + yy + 1);
           if (score > best) {
             best = score;
@@ -57,7 +53,6 @@ function corners({ data, width, height }) {
   return points;
 }
 
-// Шаблон 7×7 с вычтенной средней яркостью.
 function patch(image, width, x, y) {
   const values = new Float32Array(49);
   let sum = 0;
@@ -84,7 +79,6 @@ function correlation(template, image, width, x, y) {
   let sum = 0;
   let squares = 0;
   let k = 0;
-
   for (let v = -3; v <= 3; v++) {
     let i = (y + v) * width + x - 3;
     for (let u = 0; u < 7; u++) {
@@ -94,37 +88,42 @@ function correlation(template, image, width, x, y) {
       squares += value * value;
     }
   }
-
   const norm = template.energy * (squares - sum * sum / 49);
   return norm > 1 ? dot / Math.sqrt(norm) : -1;
 }
 
 function locate(template, target, x, y, radius) {
   const { data, width, height } = target;
-  let best = { x, y, score: -1 };
-
+  let score = -1;
+  let bestX = x;
+  let bestY = y;
   for (let v = Math.max(4, y - radius); v <= Math.min(height - 5, y + radius); v++) {
     for (let u = Math.max(4, x - radius); u <= Math.min(width - 5, x + radius); u++) {
-      const score = correlation(template, data, width, u, v);
-      if (score > best.score) best = { x: u, y: v, score };
+      const candidate = correlation(template, data, width, u, v);
+      if (candidate > score) {
+        score = candidate;
+        bestX = u;
+        bestY = v;
+      }
     }
   }
-  return best;
+  return { x: bestX, y: bestY, score };
 }
 
 function subpixel(left, middle, right) {
   const curvature = left - 2 * middle + right;
-  if (curvature >= -0.001) return 0;
-  return Math.max(-0.5, Math.min(0.5, (left - right) / (2 * curvature)));
+  return curvature < -0.001
+    ? Math.max(-0.5, Math.min(0.5, (left - right) / (2 * curvature)))
+    : 0;
 }
 
-function matches(current, reference) {
+function matches(current, reference, radius) {
   const pairs = [];
   const { width, data } = reference;
 
   for (const { x, y } of current.hints) {
     const coarse = patch(current.half.data, current.half.width, x, y);
-    const rough = locate(coarse, reference.half, x, y, 12);
+    const rough = locate(coarse, reference.half, x, y, radius);
     if (rough.score < 0.72) continue;
 
     const fullX = 2 * x;
@@ -144,17 +143,22 @@ function matches(current, reference) {
   return pairs;
 }
 
-function fit(points) {
+export function prepareRegistration(frame) {
+  frame.half = halfImage(frame.data, frame.width, frame.height);
+  frame.hints = corners(frame.half);
+}
+
+function similarity(points) {
   let x = 0;
   let y = 0;
   let u = 0;
   let v = 0;
 
-  for (const point of points) {
-    x += point.x;
-    y += point.y;
-    u += point.u;
-    v += point.v;
+  for (const p of points) {
+    x += p.x;
+    y += p.y;
+    u += p.u;
+    v += p.v;
   }
 
   x /= points.length;
@@ -165,11 +169,11 @@ function fit(points) {
   let dot = 0;
   let cross = 0;
   let norm = 0;
-  for (const point of points) {
-    const dx = point.x - x;
-    const dy = point.y - y;
-    const du = point.u - u;
-    const dv = point.v - v;
+  for (const p of points) {
+    const dx = p.x - x;
+    const dy = p.y - y;
+    const du = p.u - u;
+    const dv = p.v - v;
     dot += dx * du + dy * dv;
     cross += dx * dv - dy * du;
     norm += dx * dx + dy * dy;
@@ -177,63 +181,175 @@ function fit(points) {
 
   if (norm < 1) return null;
   const a = dot / norm;
-  const b = cross / norm;
-  return { a, b, tx: u - a * x + b * y, ty: v - b * x - a * y };
+  const c = cross / norm;
+  return { a, b: -c, c, d: a, x: u - a * x + c * y, y: v - c * x - a * y, g: 0, h: 0 };
 }
 
-function squaredError(model, point) {
-  const dx = model.a * point.x - model.b * point.y + model.tx - point.u;
-  const dy = model.b * point.x + model.a * point.y + model.ty - point.v;
-  return dx * dx + dy * dy;
+function supported(points, { width, height }) {
+  if (points.length < 7) return false;
+
+  const xs = points.map(point => point.x);
+  const ys = points.map(point => point.y);
+  if (Math.max(...xs) - Math.min(...xs) < width * 0.45 ||
+      Math.max(...ys) - Math.min(...ys) < height * 0.45) return false;
+
+  const quadrants = new Set(points.map(point =>
+    (point.x >= width / 2 ? 1 : 0) + (point.y >= height / 2 ? 2 : 0)
+  ));
+  return quadrants.size >= 3;
 }
 
-export function prepareRegistration(frame) {
-  frame.half = halfImage(frame.data, frame.width, frame.height);
-  frame.hints = corners(frame.half);
-}
+// Проективная модель учитывает, что разные части кадра
+// при наклоне могут смещаться на разные расстояния.
+function fitPerspective(points, scale) {
+  const n = 8;
+  const matrix = Array.from({ length: n }, () => new Float64Array(n + 1));
 
-export function register(current, reference) {
-  const pairs = matches(current, reference);
-  if (pairs.length < 7) return null;
-
-  let best = [];
-  let bestError = Infinity;
-  const separation = 0.18 * Math.min(current.width, current.height);
-
-  // Проверяем модели по парам точек, затем уточняем модель по всей группе.
-  for (let i = 0; i < pairs.length; i++) {
-    for (let j = i + 1; j < pairs.length; j += 2) {
-      const first = pairs[i];
-      const second = pairs[j];
-      if (Math.hypot(second.x - first.x, second.y - first.y) < separation) continue;
-
-      const model = fit([first, second]);
-      if (!model || Math.abs(model.b) > 0.22 || Math.abs(model.a - 1) > 0.15) continue;
-
-      const group = pairs.filter(point => squaredError(model, point) < 2.25);
-      if (group.length < best.length) continue;
-
-      const error = group.reduce((sum, point) => sum + squaredError(model, point), 0);
-      if (group.length > best.length || error < bestError) {
-        best = group;
-        bestError = error;
-      }
+  function add(row, value) {
+    for (let i = 0; i < n; i++) {
+      if (row[i] === 0) continue;
+      for (let j = 0; j < n; j++) matrix[i][j] += row[i] * row[j];
+      matrix[i][n] += row[i] * value;
     }
   }
 
-  if (best.length < Math.max(7, pairs.length * 0.5, current.hints.length * 0.24)) return null;
+  for (const p of points) {
+    const x = p.x / scale;
+    const y = p.y / scale;
+    const u = p.u / scale;
+    const v = p.v / scale;
+    add([x, y, 1, 0, 0, 0, -u * x, -u * y], u);
+    add([0, 0, 0, x, y, 1, -v * x, -v * y], v);
+  }
 
-  const xs = best.map(point => point.x);
-  const ys = best.map(point => point.y);
-  if (Math.max(...xs) - Math.min(...xs) < current.width * 0.33 ||
-      Math.max(...ys) - Math.min(...ys) < current.height * 0.33) return null;
+  for (let i = 0; i < n; i++) {
+    let pivot = i;
+    for (let j = i + 1; j < n; j++) {
+      if (Math.abs(matrix[j][i]) > Math.abs(matrix[pivot][i])) pivot = j;
+    }
+    if (Math.abs(matrix[pivot][i]) < 1e-9) return null;
+    [matrix[i], matrix[pivot]] = [matrix[pivot], matrix[i]];
 
-  const quadrants = new Set(best.map(point => {
-    const right = point.x >= current.width / 2 ? 1 : 0;
-    const bottom = point.y >= current.height / 2 ? 2 : 0;
-    return right + bottom;
-  }));
-  if (quadrants.size < 3) return null;
+    const divisor = matrix[i][i];
+    for (let k = i; k <= n; k++) matrix[i][k] /= divisor;
+    for (let j = 0; j < n; j++) {
+      if (j === i) continue;
+      const factor = matrix[j][i];
+      for (let k = i; k <= n; k++) matrix[j][k] -= factor * matrix[i][k];
+    }
+  }
 
-  return { ...fit(best), inliers: best.length };
+  const [a, b, x, c, d, y, g, h] = matrix.map(row => row[n]);
+  return { a, b, c, d, x: x * scale, y: y * scale, g: g / scale, h: h / scale };
+}
+
+function plausible(model, { width, height }) {
+  if (!model) return false;
+
+  for (const x of [0, width]) {
+    for (const y of [0, height]) {
+      const z = 1 + model.g * x + model.h * y;
+      if (z < 0.78 || z > 1.23) return false;
+
+      const u = (model.a * x + model.b * y + model.x) / z;
+      const v = (model.c * x + model.d * y + model.y) / z;
+      if (!Number.isFinite(u) || !Number.isFinite(v) ||
+          Math.abs(u - x) > 0.22 * width || Math.abs(v - y) > 0.28 * height) return false;
+    }
+  }
+  return true;
+}
+
+function measure(model, pairs) {
+  const good = [];
+  let cost = 0;
+  for (const p of pairs) {
+    const z = 1 + model.g * p.x + model.h * p.y;
+    const u = (model.a * p.x + model.b * p.y + model.x) / z;
+    const v = (model.c * p.x + model.d * p.y + model.y) / z;
+    const error = (u - p.u) ** 2 + (v - p.v) ** 2;
+    if (error < 2.25) good.push(p);
+    cost += Math.min(2.25, error);
+  }
+  return { model, good, cost };
+}
+
+function estimate(pairs, frame) {
+  if (pairs.length < 7) return null;
+
+  const { width, height } = frame;
+  const scale = Math.max(width, height);
+  const minSupport = Math.max(7, pairs.length * 0.5, frame.hints.length * 0.22);
+  let simple;
+
+  for (let i = 0; i < pairs.length; i++) {
+    for (let j = i + 1; j < pairs.length; j += 2) {
+      const p = pairs[i];
+      const q = pairs[j];
+      if (Math.hypot(q.x - p.x, q.y - p.y) < 0.2 * Math.min(width, height)) continue;
+
+      const model = similarity([p, q]);
+      if (!model || Math.abs(model.c) > 0.22 || Math.abs(model.a - 1) > 0.15) continue;
+      const measured = measure(model, pairs);
+      if (!simple || measured.cost < simple.cost) simple = measured;
+    }
+  }
+
+  function refine(candidate, fitter, minPoints) {
+    const required = Math.max(minSupport, minPoints);
+    if (!candidate || candidate.good.length < required || !supported(candidate.good, frame)) return null;
+    const model = fitter(candidate.good);
+    if (!plausible(model, frame)) return null;
+    const refined = measure(model, pairs);
+    return refined.good.length >= required && supported(refined.good, frame) ? refined : null;
+  }
+
+  simple = refine(simple, similarity, 7);
+  if (simple && simple.cost < pairs.length * 0.23) return simple;
+
+  const groups = [[], [], [], []];
+  for (const p of pairs) {
+    const column = p.x >= width / 2 ? 1 : 0;
+    const row = p.y >= height / 2 ? 2 : 0;
+    groups[column + row].push(p);
+  }
+  if (groups.some(group => group.length === 0)) return simple;
+
+  let seed = 73;
+  function pick(group) {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return group[Math.floor(seed / 4294967296 * group.length)];
+  }
+
+  let perspective;
+  for (let attempt = 0; attempt < 96; attempt++) {
+    const model = fitPerspective(groups.map(pick), scale);
+    if (!plausible(model, frame)) continue;
+    const measured = measure(model, pairs);
+    if (!perspective || measured.cost < perspective.cost) perspective = measured;
+  }
+  perspective = refine(perspective, points => fitPerspective(points, scale), 10);
+
+  return perspective && (!simple || perspective.cost < simple.cost * 0.75)
+    ? perspective
+    : simple;
+}
+
+export function register(current, reference) {
+  let result = estimate(matches(current, reference, 12), current);
+  if (!result) result = estimate(matches(current, reference, 21), current);
+  if (!result) return null;
+
+  const m = result.model;
+  let drift = 0;
+  for (const x of [0, current.width]) {
+    for (const y of [0, current.height]) {
+      const z = 1 + m.g * x + m.h * y;
+      const u = (m.a * x + m.b * y + m.x) / z;
+      const v = (m.c * x + m.d * y + m.y) / z;
+      drift = Math.max(drift, Math.hypot(u - x, v - y));
+    }
+  }
+
+  return { perspective: m, drift, inliers: result.good.length };
 }
